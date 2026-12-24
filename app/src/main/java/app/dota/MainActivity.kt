@@ -1,6 +1,11 @@
 package app.dota
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontFamily
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -32,7 +37,9 @@ import java.net.URL
 
 val Bg = Color(0xFF0F1923)
 val Cream = Color(0xFFECE8E1)
-val Red = Color(0xFFFF4655)
+val Red = Color(0xFFD9362B)
+val Gold = Color(0xFFD6A84F)
+val Condensed = FontFamily(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD))
 const val API = "https://www.dota2.com/datafeed/"
 const val CDN = "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/"
 val ATTRS = listOf("Сила", "Ловкость", "Интеллект", "Универсал")
@@ -82,7 +89,7 @@ fun clean(ability: JSONObject): String {
 @Composable
 fun Label(t: String, size: Int = 16, color: Color = Cream, bold: Boolean = false, m: Modifier = Modifier) =
     Text(t, m, color = color, fontSize = size.sp, lineHeight = (size * 1.3).sp,
-        fontWeight = if (bold) FontWeight.Black else FontWeight.Normal)
+        fontWeight = if (bold) FontWeight.Black else FontWeight.Normal, fontFamily = if (bold) Condensed else FontFamily.Default)
 
 @Composable
 fun Chip(t: String, on: Boolean, click: () -> Unit) = Label(t, 14, if (on) Bg else Cream, true,
@@ -105,6 +112,18 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+fun HeroArt(h: Hero, m: Modifier) {
+    var failed by remember(h.key) { mutableStateOf(false) }
+    AsyncImage(
+        model = if (failed) CDN + "heroes/" + h.key + ".png"
+            else "https://cdn.cloudflare.steamstatic.com/apps/dota2/videos/dota_react/heroes/renders/" + h.key + ".png",
+        contentDescription = h.name,
+        modifier = m.background(Brush.verticalGradient(listOf(Color(0xFF1B252E), Color(0xFF3A2226)))),
+        contentScale = ContentScale.Crop,
+        onError = { failed = true })
+}
+
+@Composable
 fun Root() {
     val c = LocalContext.current
     val prefs = remember { c.getSharedPreferences("p", Context.MODE_PRIVATE) }
@@ -116,6 +135,9 @@ fun Root() {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(-1) }
     var open by remember { mutableStateOf<Hero?>(null) }
+    var byLevel by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var learn by remember { mutableStateOf(false) }
     var retry by remember { mutableStateOf(0) }
     val grid = rememberLazyGridState()
 
@@ -157,8 +179,11 @@ fun Root() {
                     fav = if (id in fav) fav - id else fav + id
                     prefs.edit().putStringSet("fav", fav).apply()
                 }
+            } else if (learn) {
+                BackHandler { learn = false }
+                Learn()
             } else {
-                val shown = heroes.orEmpty().filter {
+                val found = heroes.orEmpty().filter {
                     (it.name.contains(query, true) || it.en.contains(query, true)) && when (filter) {
                         -1 -> true
                         4 -> it.level == 1
@@ -166,6 +191,7 @@ fun Root() {
                         else -> it.attr == filter
                     }
                 }
+                val shown = if (byLevel) found.sortedBy { it.level } else found
                 LazyVerticalGrid(
                     GridCells.Fixed(2), Modifier.fillMaxSize(), grid,
                     contentPadding = PaddingValues(16.dp),
@@ -174,7 +200,7 @@ fun Root() {
                 ) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Label("ГЕРОИ", 48, bold = true)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Label("ГЕРОИ", 48, bold = true); Chip("☰", false) { menu = true } }
                             BasicTextField(query, { query = it }, singleLine = true,
                                 textStyle = TextStyle(Cream, 18.sp), cursorBrush = SolidColor(Red),
                                 modifier = Modifier.fillMaxWidth().border(1.dp, Cream).padding(12.dp))
@@ -186,15 +212,14 @@ fun Root() {
                             }
                             if (heroes == null) Label("Загрузка…")
                             if (heroes?.isEmpty() == true) Chip("Нет данных. Повторить", false) { retry++ }
+                            Chip(if (byLevel) "Сортировка: по сложности" else "Сортировка: по имени", false) { byLevel = !byLevel }
                         }
                     }
                     items(shown, key = { it.id }) { x ->
                         Column(Modifier.clickable { open = x }.background(Cream)) {
-                            AsyncImage(CDN + "heroes/" + x.key + ".png", x.name,
-                                Modifier.fillMaxWidth().aspectRatio(0.75f).background(Color(0xFF1B252E)),
-                                contentScale = ContentScale.Crop)
+                            HeroArt(x, Modifier.fillMaxWidth().aspectRatio(0.64f))
                             Column(Modifier.padding(10.dp).heightIn(min = 64.dp)) {
-                                Label(x.name.uppercase(), 16, Bg, true)
+                                Label(x.name.uppercase(), 20, Bg, true)
                                 Label(ATTRS.getOrElse(x.attr) { "Неизвестный атрибут" } + ", сложность " + x.level + "/3", 12, Bg)
                             }
                         }
@@ -202,7 +227,36 @@ fun Root() {
                 }
             }
         }
+        AnimatedVisibility(menu, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
+            BackHandler { menu = false }
+            Column(Modifier.fillMaxSize().background(Color(0xFF1F1F1F)).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
+                Chip("✕", false) { menu = false }
+                listOf("ГЕРОИ" to -1, "ИЗБРАННОЕ" to 5, "НОВИЧКАМ" to 4).forEach { (t, filterValue) ->
+                    Label(t, 26, bold = true, m = Modifier.fillMaxWidth().clickable { query = ""; filter = filterValue; learn = false; menu = false })
+                }
+                Label("ОБУЧЕНИЕ", 26, bold = true, m = Modifier.fillMaxWidth().clickable { learn = true; open = null; menu = false })
+            }
+        }
     }
+}
+
+@Composable
+fun Learn() {
+    val topics = listOf(
+        "Цель игры" to "Разрушить вражеский Древний, продвигаясь по линиям и уничтожая башни.",
+        "Линии и роли" to "Керри (1), мидер (2), оффлейнер (3), поддержка (4) и полная поддержка (5).",
+        "Фарм" to "Последний удар по вражескому крипу приносит золото. Денай мешает противнику получать ресурсы.",
+        "Карта" to "Следи за миникартой и не заходи глубоко без информации о противниках.",
+        "Предметы" to "Выбирай предметы под угрозы и задачи матча, а не только по одному шаблону."
+    )
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Label("ОБУЧЕНИЕ", 44, bold = true)
+        topics.forEach { (title, body) -> Label(title.uppercase(), 22, Gold, true); Label(body) }
+    }
+}
+
+fun openGuideSearch(context: Context, query: String) {
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query)))) }
 }
 
 @Composable
@@ -243,11 +297,23 @@ fun Page(h: Hero, liked: Boolean, like: () -> Unit) {
                 Label(a.optString("name_loc"), 22, Red, true)
                 if (a.optBoolean("ability_is_innate")) Label("Врождённая способность", 13)
                 Label(clean(a))
+                Chip("Найти видео способности", false) {
+                    val q = Uri.encode("Dota 2 " + h.en + " " + a.optString("name_loc") + " ability demo")
+                    runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + q))) }
+                }
                 val notes = a.optJSONArray("notes_loc")
                 if (notes != null) for (i in 0 until notes.length()) {
                     Label(notes.optString(i).replace(Regex("<[^>]+>"), ""), 14)
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Gold))
+            Label("ГАЙД ПО ГЕРОЮ", 28, Gold, true)
+            Chip("Комбинации способностей", false) { openGuideSearch(c, "Dota 2 " + h.en + " ability combos guide") }
+            Chip("Порядок прокачки по уровням", false) { openGuideSearch(c, "Dota 2 " + h.en + " skill build current patch") }
+            Chip("Сборка предметов и порядок покупки", false) { openGuideSearch(c, "Dota 2 " + h.en + " item build current patch") }
+            Chip("Контрпики и союзники", false) { openGuideSearch(c, "Dota 2 " + h.en + " counters synergies") }
+            Chip("Гайд для Турбо", false) { openGuideSearch(c, "Dota 2 " + h.en + " turbo guide") }
         }
     }
 }
