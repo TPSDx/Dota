@@ -195,9 +195,32 @@ fun Root() {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Label("ГЕРОИ", 56, bold = true)
-                                BasicTextField(query, { query = it }, singleLine = true,
-                                    textStyle = TextStyle(Cream, 18.sp), cursorBrush = SolidColor(Red),
-                                    modifier = Modifier.fillMaxWidth().border(1.dp, Cream).padding(12.dp))
+                                Row(
+                                    Modifier.fillMaxWidth().border(1.dp, Cream).padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    BasicTextField(
+                                        value = query,
+                                        onValueChange = { query = it },
+                                        singleLine = true,
+                                        textStyle = TextStyle(Cream, 18.sp),
+                                        cursorBrush = SolidColor(Red),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    AnimatedVisibility(
+                                        visible = query.isNotEmpty(),
+                                        enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                                        exit = fadeOut() + scaleOut()
+                                    ) {
+                                        Box(
+                                            Modifier.padding(start = 8.dp).size(28.dp)
+                                                .clickable { query = "" },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Label("×", 24, Cream, true)
+                                        }
+                                    }
+                                }
                                 Label("Поиск по имени на русском или английском", 12)
                                 Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                                     (listOf("Все") + ATTRS + "Новичкам" + "Избранные").forEachIndexed { i, t ->
