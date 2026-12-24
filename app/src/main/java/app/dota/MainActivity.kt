@@ -2,7 +2,6 @@ package app.dota
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
@@ -36,6 +35,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URL
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
 
 val Bg = Color(0xFF0F1923)
 val Cream = Color(0xFFECE8E1)
@@ -324,19 +333,82 @@ fun Page(h: Hero, liked: Boolean, like: () -> Unit) {
     }
 }
 
+private object HeroVideoCache {
+    @Volatile private var instance: SimpleCache? = null
+
+    fun get(context: Context): SimpleCache {
+        return instance ?: synchronized(this) {
+            instance ?: SimpleCache(
+                File(context.applicationContext.cacheDir, "hero_video_cache"),
+                LeastRecentlyUsedCacheEvictor(200L * 1024L * 1024L),
+                StandaloneDatabaseProvider(context.applicationContext)
+            ).also { instance = it }
+        }
+    }
+}
+
 @Composable
 fun Video(hero: String, ability: String) {
     val url = "https://cdn.cloudflare.steamstatic.com/apps/dota2/videos/dota_react/abilities/$hero/$ability.mp4"
+    val context = LocalContext.current
     key(url) {
-        var failed by remember { mutableStateOf(false) }
-        if (failed) Label("Видео пока недоступно. Проверьте интернет.", 14, Gold)
-        else AndroidView(factory = { ctx ->
-            android.widget.VideoView(ctx).apply {
-                setOnPreparedListener { it.isLooping = true; it.setVolume(0f, 0f); start() }
-                setOnErrorListener { _, _, _ -> failed = true; true }
-                setVideoURI(Uri.parse(url))
+        var failed by remember(url) { mutableStateOf(false) }
+        var buffering by remember(url) { mutableStateOf(true) }
+        if (failed) {
+            Label("Видео не удалось загрузить. Проверьте интернет и откройте героя снова.", 14, Gold)
+        } else {
+            val player = remember(url) {
+                val upstream = DefaultHttpDataSource.Factory()
+                    .setConnectTimeoutMs(15000)
+                    .setReadTimeoutMs(30000)
+                    .setAllowCrossProtocolRedirects(true)
+                val cachedSource = CacheDataSource.Factory()
+                    .setCache(HeroVideoCache.get(context))
+                    .setUpstreamDataSourceFactory(upstream)
+                ExoPlayer.Builder(context)
+                    .setMediaSourceFactory(DefaultMediaSourceFactory(cachedSource))
+                    .build()
             }
-        }, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+
+            DisposableEffect(player, url) {
+                val listener = object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        buffering = playbackState == Player.STATE_BUFFERING
+                    }
+
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        failed = true
+                    }
+                }
+                player.addListener(listener)
+                player.repeatMode = Player.REPEAT_MODE_ONE
+                player.volume = 0f
+                player.setMediaItem(MediaItem.fromUri(url))
+                player.prepare()
+                player.playWhenReady = true
+                onDispose {
+                    player.removeListener(listener)
+                    player.release()
+                }
+            }
+
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            useController = false
+                            this.player = player
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        }
+                    },
+                    update = { it.player = player },
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (buffering) {
+                    androidx.compose.material3.CircularProgressIndicator(color = Red)
+                }
+            }
+        }
     }
 }
 
