@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
     // Обычные View, чтобы экран ошибки открылся, даже если сломан Compose
     private fun showCrash(log: File) {
         val text = android.widget.TextView(this).apply {
-            text = log.readText()
+            this.text = log.readText()
             setTextIsSelectable(true)
             setPadding(32, 32, 32, 32)
         }
