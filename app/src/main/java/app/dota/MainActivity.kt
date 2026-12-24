@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
             setPadding(32, 32, 32, 32)
         }
         val button = android.widget.Button(this).apply {
-            text = "Удалить отчёт и запустить снова"
+            this.text = "Удалить отчёт и запустить снова"
             setOnClickListener { log.delete(); recreate() }
         }
         val box = android.widget.LinearLayout(this).apply {
