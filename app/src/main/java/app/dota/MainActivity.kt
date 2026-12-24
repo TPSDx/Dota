@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontFamily
 import android.os.Bundle
@@ -16,7 +17,6 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -26,6 +26,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.Coil
 import coil.ImageLoader
 import coil.compose.AsyncImage
@@ -47,30 +48,16 @@ val ATTRS = listOf("Сила", "Ловкость", "Интеллект", "Уни
 
 data class Hero(val id: Int, val key: String, val name: String, val en: String, val attr: Int, val level: Int)
 
-// Повреждённые элементы API пропускаются, а не приводят к падению всего списка.
-fun JSONArray?.objects(): List<JSONObject> {
-    if (this == null) return emptyList()
-    return buildList {
-        for (i in 0 until length()) optJSONObject(i)?.let(::add)
-    }
-}
-
-fun JSONObject?.heroArray(): JSONArray? =
-    this?.optJSONObject("result")?.optJSONObject("data")?.optJSONArray("heroes")
+fun JSONArray?.objects(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
 
 suspend fun load(c: Context, file: String, url: String): JSONObject? = withContext(Dispatchers.IO) {
     val cache = File(c.filesDir, file)
     runCatching {
-        val con = URL(url).openConnection().apply {
-            connectTimeout = 10000
-            readTimeout = 10000
-            setRequestProperty("User-Agent", "DotaCompanion/1.0")
-        }
+        val con = URL(url).openConnection().apply { connectTimeout = 8000; readTimeout = 8000 }
         val text = con.getInputStream().bufferedReader().use { it.readText() }
         JSONObject(text).also { cache.writeText(text) }
-    }.getOrElse {
-        runCatching { if (cache.exists()) JSONObject(cache.readText()) else null }.getOrNull()
-    }
+    }.getOrElse { runCatching { JSONObject(cache.readText()) }.getOrNull() }
 }
 
 fun clean(ability: JSONObject): String {
@@ -78,9 +65,7 @@ fun clean(ability: JSONObject): String {
     ability.optJSONArray("special_values").objects().forEach { v ->
         val a = v.optJSONArray("values_float")
         if (a != null && a.length() > 0) {
-            val t = (0 until a.length()).joinToString("/") {
-                runCatching { a.getDouble(it).toString().removeSuffix(".0") }.getOrDefault("")
-            }
+            val t = (0 until a.length()).joinToString("/") { a.getDouble(it).toString().removeSuffix(".0") }
             s = s.replace("%" + v.optString("name") + "%", t, ignoreCase = true)
         }
     }
@@ -90,7 +75,8 @@ fun clean(ability: JSONObject): String {
 @Composable
 fun Label(t: String, size: Int = 16, color: Color = Cream, bold: Boolean = false, m: Modifier = Modifier) =
     Text(t, m, color = color, fontSize = size.sp, lineHeight = (size * 1.3).sp,
-        fontWeight = if (bold) FontWeight.Black else FontWeight.Normal, fontFamily = if (bold) Condensed else FontFamily.Default)
+        fontWeight = if (bold) FontWeight.Black else FontWeight.Normal,
+        fontFamily = if (bold) Condensed else FontFamily.Default)
 
 @Composable
 fun Chip(t: String, on: Boolean, click: () -> Unit) = Label(t, 14, if (on) Bg else Cream, true,
@@ -99,16 +85,38 @@ fun Chip(t: String, on: Boolean, click: () -> Unit) = Label(t, 14, if (on) Bg el
 class MainActivity : ComponentActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        // Сохраняем полный отчёт о необработанном исключении, чтобы показать его после повторного запуска.
-        val crashPrefs = getSharedPreferences("crash_report", Context.MODE_PRIVATE)
-        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            val report = android.util.Log.getStackTraceString(error).take(12000)
-            crashPrefs.edit().putString("last_crash", report).commit()
-            previousHandler?.uncaughtException(thread, error)
+        val log = File(filesDir, "crash.txt")
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching { log.writeText(android.util.Log.getStackTraceString(e)) }
+            previous?.uncaughtException(t, e)
+        }
+        if (log.exists()) {
+            showCrash(log)
+            return
         }
         Coil.setImageLoader(ImageLoader.Builder(this).respectCacheHeaders(false).build())
         setContent { Root() }
+    }
+
+    // Обычные View, чтобы экран ошибки открылся, даже если сломан Compose
+    private fun showCrash(log: File) {
+        val text = android.widget.TextView(this).apply {
+            text = log.readText()
+            setTextIsSelectable(true)
+            setPadding(32, 32, 32, 32)
+        }
+        val button = android.widget.Button(this).apply {
+            text = "Удалить отчёт и запустить снова"
+            setOnClickListener { log.delete(); recreate() }
+        }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            fitsSystemWindows = true
+            addView(button)
+            addView(android.widget.ScrollView(context).apply { addView(text) })
+        }
+        setContentView(box)
     }
 }
 
@@ -124,139 +132,105 @@ fun HeroArt(h: Hero, m: Modifier) {
         onError = { failed = true })
 }
 
-
-@Composable
-fun HeroCard(h: Hero, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).background(Color(0xFF202B34))) {
-        Box(Modifier.fillMaxWidth().aspectRatio(0.70f)) {
-            HeroArt(h, Modifier.fillMaxSize())
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC0B1118)))))
-            Label(ATTRS.getOrElse(h.attr) { "ГЕРОЙ" }.uppercase(), 9, Gold, true,
-                Modifier.align(Alignment.BottomStart).padding(start = 9.dp, bottom = 9.dp))
-        }
-        Column(Modifier.fillMaxWidth().background(Cream).padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Label(h.name.uppercase(), 19, Bg, true)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Label("СЛОЖНОСТЬ  " + h.level + "/3", 9, Color(0xFF5C6268), true)
-                Label("ОТКРЫТЬ  ↗", 9, Red, true)
-            }
-        }
-    }
-}
-
 @Composable
 fun Root() {
     val c = LocalContext.current
     val prefs = remember { c.getSharedPreferences("p", Context.MODE_PRIVATE) }
-    val crashPrefs = remember { c.getSharedPreferences("crash_report", Context.MODE_PRIVATE) }
-    var crashReport by remember { mutableStateOf(crashPrefs.getString("last_crash", null)) }
-    var fav by remember {
-        mutableStateOf(prefs.getStringSet("fav", emptySet())?.toSet() ?: emptySet())
-    }
+    var fav by remember { mutableStateOf(prefs.getStringSet("fav", emptySet())!!.toSet()) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(-1) }
-    var open by remember { mutableStateOf<Hero?>(null) }
     var byLevel by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var learn by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf<Hero?>(null) }
     var retry by remember { mutableStateOf(0) }
     val grid = rememberLazyGridState()
-
     val heroes by produceState<List<Hero>?>(null, retry) {
         value = null
-        value = runCatching {
-            load(c, "heroes.json", API + "herolist?language=russian")
-                .heroArray().objects().mapNotNull { item ->
-                    val id = item.optInt("id", 0)
-                    val key = item.optString("name").removePrefix("npc_dota_hero_")
-                    val name = item.optString("name_loc")
-                    if (id <= 0 || key.isBlank() || name.isBlank()) null
-                    else Hero(id, key, name, item.optString("name_english_loc"),
-                        item.optInt("primary_attr", 0), item.optInt("complexity", 1))
-                }.sortedBy { it.en }
-        }.getOrElse { emptyList() }
+        value = load(c, "heroes.json", API + "herolist?language=russian")
+            ?.optJSONObject("result")?.optJSONObject("data")?.optJSONArray("heroes").objects()
+            .mapNotNull { j ->
+                runCatching {
+                    Hero(j.getInt("id"), j.getString("name").removePrefix("npc_dota_hero_"),
+                        j.getString("name_loc"), j.optString("name_english_loc"),
+                        j.optInt("primary_attr"), j.optInt("complexity"))
+                }.getOrNull()
+            }.distinctBy { it.id }.sortedBy { it.en }
     }
-
+    fun go(f: Int, l: Boolean = false) { filter = f; learn = l; open = null; menu = false }
     Box(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
-        if (crashReport != null) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Label("ОТЧЁТ О СБОЕ", 28, Red, true)
-                Label("Приложение завершилось с ошибкой. Скопируй этот текст и отправь разработчику.", 14)
-                Label(crashReport ?: "Отчёт пуст", 12)
-                Chip("Закрыть отчёт и открыть приложение", false) {
-                    crashPrefs.edit().remove("last_crash").apply()
-                    crashReport = null
-                }
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().background(Color(0xFF111111)).padding(16.dp, 8.dp),
+                Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Label("DOTA COMPANION", 22, Gold, true)
+                Chip("☰", false) { menu = true }
             }
-        } else {
-            val h = open
-            if (h != null) {
-                BackHandler { open = null }
-                Page(h, h.id.toString() in fav) {
-                    val id = h.id.toString()
-                    fav = if (id in fav) fav - id else fav + id
-                    prefs.edit().putStringSet("fav", fav).apply()
-                }
-            } else if (learn) {
-                BackHandler { learn = false }
-                Learn()
-            } else {
-                val found = heroes.orEmpty().filter {
-                    (it.name.contains(query, true) || it.en.contains(query, true)) && when (filter) {
-                        -1 -> true
-                        4 -> it.level == 1
-                        5 -> it.id.toString() in fav
-                        else -> it.attr == filter
+            AnimatedContent(open, Modifier.weight(1f), transitionSpec = {
+                (slideInHorizontally { it / 4 } + fadeIn()) togetherWith fadeOut()
+            }, label = "screen") { h ->
+                if (h != null) {
+                    BackHandler { open = null }
+                    Page(h, h.id.toString() in fav) {
+                        val id = h.id.toString()
+                        fav = if (id in fav) fav - id else fav + id
+                        prefs.edit().putStringSet("fav", fav).apply()
                     }
-                }
-                val shown = if (byLevel) found.sortedBy { it.level } else found
-                LazyVerticalGrid(
-                    GridCells.Fixed(2), Modifier.fillMaxSize(), grid,
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                                    Label("DOTA 2  /  COMPENDIUM", 11, Gold, true)
-                                    Label("ГЕРОИ", 46, Cream, true)
-                                }
-                                Chip("☰  МЕНЮ", false) { menu = true }
-                            }
-                            Box(Modifier.fillMaxWidth().height(2.dp).background(Brush.horizontalGradient(listOf(Red, Gold, Bg))))
-                            BasicTextField(query, { query = it }, singleLine = true,
-                                textStyle = TextStyle(Cream, 17.sp), cursorBrush = SolidColor(Red),
-                                modifier = Modifier.fillMaxWidth().background(Color(0xFF1A2732)).border(1.dp, Color(0xFF46515A)).padding(14.dp))
-                            Label("НАЙТИ ГЕРОЯ  ·  РУССКОЕ ИЛИ АНГЛИЙСКОЕ НАЗВАНИЕ", 10, Gold, true)
-                            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                                (listOf("Все") + ATTRS + "Новичкам" + "Избранные").forEachIndexed { i, t ->
-                                    Chip(t, filter == i - 1) { filter = i - 1 }
-                                }
-                            }
-                            if (heroes == null) Label("Загрузка…")
-                            if (heroes?.isEmpty() == true) Chip("Нет данных. Повторить", false) { retry++ }
-                            Chip(if (byLevel) "Сортировка: по сложности" else "Сортировка: по имени", false) { byLevel = !byLevel }
+                } else if (learn) {
+                    BackHandler { learn = false }
+                    Learn()
+                } else {
+                    val found = heroes.orEmpty().filter {
+                        (it.name.contains(query, true) || it.en.contains(query, true)) && when (filter) {
+                            -1 -> true
+                            4 -> it.level == 1
+                            5 -> it.id.toString() in fav
+                            else -> it.attr == filter
                         }
                     }
-                    items(shown, key = { it.id }) { x -> HeroCard(x) { open = x } }
+                    val shown = if (byLevel) found.sortedBy { it.level } else found
+                    LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), grid,
+                        contentPadding = PaddingValues(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Label("ГЕРОИ", 56, bold = true)
+                                BasicTextField(query, { query = it }, singleLine = true,
+                                    textStyle = TextStyle(Cream, 18.sp), cursorBrush = SolidColor(Red),
+                                    modifier = Modifier.fillMaxWidth().border(1.dp, Cream).padding(12.dp))
+                                Label("Поиск по имени на русском или английском", 12)
+                                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                                    (listOf("Все") + ATTRS + "Новичкам" + "Избранные").forEachIndexed { i, t ->
+                                        Chip(t, filter == i - 1) { filter = i - 1 }
+                                    }
+                                }
+                                Chip(if (byLevel) "Сортировка: по сложности" else "Сортировка: по имени", false) { byLevel = !byLevel }
+                                if (heroes == null) Label("Загрузка…")
+                                else if (heroes!!.isEmpty()) Chip("Нет данных. Повторить", false) { retry++ }
+                                else if (shown.isEmpty()) Label("Никого не найдено")
+                            }
+                        }
+                        items(shown, key = { it.id }) { x ->
+                            Column(Modifier.clickable { open = x }.background(Cream)) {
+                                HeroArt(x, Modifier.fillMaxWidth().aspectRatio(0.64f))
+                                Box(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 14.dp), Alignment.CenterStart) {
+                                    Label(x.name.uppercase(), 20, Bg, true)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
         AnimatedVisibility(menu, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
             BackHandler { menu = false }
-            Column(Modifier.fillMaxSize().background(Color(0xFF1F1F1F)).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
+            Column(Modifier.fillMaxSize().background(Color(0xFF1F1F1F)).clickable { }
+                .verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(28.dp)) {
                 Chip("✕", false) { menu = false }
-                listOf("ГЕРОИ" to -1, "ИЗБРАННОЕ" to 5, "НОВИЧКАМ" to 4).forEach { (t, filterValue) ->
-                    Label(t, 26, bold = true, m = Modifier.fillMaxWidth().clickable { query = ""; filter = filterValue; learn = false; menu = false })
+                listOf("ГЕРОИ" to -1, "ИЗБРАННОЕ" to 5, "НОВИЧКАМ" to 4).forEach { (t, f) ->
+                    Label(t, 26, bold = true, m = Modifier.fillMaxWidth().clickable { query = ""; go(f) })
                 }
-                Label("ОБУЧЕНИЕ", 26, bold = true, m = Modifier.fillMaxWidth().clickable { learn = true; open = null; menu = false })
+                Label("ОБУЧЕНИЕ", 26, bold = true, m = Modifier.fillMaxWidth().clickable { go(-1, true) })
             }
         }
     }
@@ -265,20 +239,19 @@ fun Root() {
 @Composable
 fun Learn() {
     val topics = listOf(
-        "Цель игры" to "Разрушить вражеский Древний, продвигаясь по линиям и уничтожая башни.",
-        "Линии и роли" to "Керри (1), мидер (2), оффлейнер (3), поддержка (4) и полная поддержка (5).",
-        "Фарм" to "Последний удар по вражескому крипу приносит золото. Денай мешает противнику получать ресурсы.",
-        "Карта" to "Следи за миникартой и не заходи глубоко без информации о противниках.",
-        "Предметы" to "Выбирай предметы под угрозы и задачи матча, а не только по одному шаблону."
-    )
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        "Цель игры" to "Разрушить вражеский Древний. Для этого команда по очереди сносит башни на линиях.",
+        "Линии и роли" to "Керри (1) фармит на безопасной линии и силён в поздней игре. Мидер (2) стоит в центре. Оффлейнер (3) мешает вражескому керри. Поддержка (4) помогает и ищет драки. Полная поддержка (5) бережёт керри и ставит варды.",
+        "Фарм" to "Золото даёт последний удар по крипу. Добивание своего крипа (денай) лишает врага части опыта.",
+        "Предметы" to "Сначала расходники и ботинки, дальше под матч: от магии помогает Black King Bar, от невидимости нужны Sentry Ward или Dust.",
+        "Карта" to "Смотрите на миникарту каждые несколько секунд. Не идите вперёд, если врагов не видно.",
+        "Драки" to "Поддержка держится позади. Не тратьте все контроли на одну цель одновременно: применяйте их по очереди.")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(12.dp)) {
         Label("ОБУЧЕНИЕ", 44, bold = true)
-        topics.forEach { (title, body) -> Label(title.uppercase(), 22, Gold, true); Label(body) }
+        topics.forEach { (title, text) ->
+            Label(title.uppercase(), 22, Gold, true)
+            Label(text)
+        }
     }
-}
-
-fun openGuideSearch(context: Context, query: String) {
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query)))) }
 }
 
 @Composable
@@ -289,30 +262,22 @@ fun Page(h: Hero, liked: Boolean, like: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     val data by produceState<JSONObject?>(null, h.id, retry) {
         loading = true
-        value = runCatching {
-            load(c, "hero_${h.id}.json", API + "herodata?language=russian&hero_id=" + h.id)
-                .heroArray().objects().firstOrNull()
-        }.getOrNull()
+        value = load(c, "hero_${h.id}.json", API + "herodata?language=russian&hero_id=" + h.id)
+            ?.optJSONObject("result")?.optJSONObject("data")?.optJSONArray("heroes").objects().firstOrNull()
         loading = false
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         Arrangement.spacedBy(16.dp)) {
-        AsyncImage(CDN + "heroes/" + h.key + ".png", h.name,
-            Modifier.fillMaxWidth().aspectRatio(1.6f), contentScale = ContentScale.Crop)
-        Column(Modifier.fillMaxWidth().background(Color(0xFF202B34)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Label("ГЕРОЙ  /  ДОСЬЕ", 10, Gold, true)
-            Label(h.name.uppercase(), 34, Cream, true)
-            Label(ATTRS.getOrElse(h.attr) { "УНИВЕРСАЛ" }.uppercase() + "  ·  СЛОЖНОСТЬ " + h.level + "/3", 11, Gold, true)
-        }
-        Chip(if (liked) "★  В ИЗБРАННОМ" else "☆  ДОБАВИТЬ В ИЗБРАННОЕ", liked, like)
+        HeroArt(h, Modifier.fillMaxWidth().aspectRatio(0.8f))
+        Label(h.name.uppercase(), 40, bold = true)
+        Chip(if (liked) "В избранном" else "В избранное", liked, like)
         val d = data
         if (d == null) {
             if (loading) Label("Загрузка…") else Chip("Нет данных. Повторить", false) { retry++ }
         } else {
             Label(d.optString("bio_loc").replace(Regex("<[^>]+>"), ""))
             Box(Modifier.fillMaxWidth().height(1.dp).background(Red))
-            Label("01  /  СПОСОБНОСТИ", 25, Gold, true)
-            Label("Выбери способность, чтобы посмотреть описание и найти демонстрацию.", 12, Color(0xFFB9C0C5))
+            Label("СПОСОБНОСТИ", 28, bold = true)
             val list = d.optJSONArray("abilities").objects()
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
                 list.forEachIndexed { i, a ->
@@ -324,24 +289,263 @@ fun Page(h: Hero, liked: Boolean, like: () -> Unit) {
                 Label(a.optString("name_loc"), 22, Red, true)
                 if (a.optBoolean("ability_is_innate")) Label("Врождённая способность", 13)
                 Label(clean(a))
-                Chip("Найти видео способности", false) {
-                    val q = Uri.encode("Dota 2 " + h.en + " " + a.optString("name_loc") + " ability demo")
-                    runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + q))) }
-                }
-                val notes = a.optJSONArray("notes_loc")
-                if (notes != null) for (i in 0 until notes.length()) {
-                    Label(notes.optString(i).replace(Regex("<[^>]+>"), ""), 14)
-                }
+                Video(h.key, a.optString("name"))
             }
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Gold))
-            Label("02  /  ГАЙД ПО ГЕРОЮ", 25, Gold, true)
-            Label("Ссылки открывают актуальные материалы по выбранному герою. Сборки и комбинации не подменяются выдуманными данными.", 12, Color(0xFFB9C0C5))
-            Chip("Комбинации способностей", false) { openGuideSearch(c, "Dota 2 " + h.en + " ability combos guide") }
-            Chip("Порядок прокачки по уровням", false) { openGuideSearch(c, "Dota 2 " + h.en + " skill build current patch") }
-            Chip("Сборка предметов и порядок покупки", false) { openGuideSearch(c, "Dota 2 " + h.en + " item build current patch") }
-            Chip("Контрпики и союзники", false) { openGuideSearch(c, "Dota 2 " + h.en + " counters synergies") }
-            Chip("Гайд для Турбо", false) { openGuideSearch(c, "Dota 2 " + h.en + " turbo guide") }
+            Combos(h.key)
+            Leveling(d)
+            Expandable("Порядок прокачки из матча", "Реальный выбор профессионального игрока") { ProOrder(h.id, d) }
+            Builds(h.id)
+            Situational()
+            Tips(list)
         }
     }
+}
+
+@Composable
+fun Video(hero: String, ability: String) {
+    val url = "https://cdn.cloudflare.steamstatic.com/apps/dota2/videos/dota_react/abilities/$hero/$ability.mp4"
+    key(url) {
+        var failed by remember { mutableStateOf(false) }
+        if (failed) Label("Видео пока недоступно. Проверьте интернет.", 14, Gold)
+        else AndroidView(factory = { ctx ->
+            android.widget.VideoView(ctx).apply {
+                setOnPreparedListener { it.isLooping = true; it.setVolume(0f, 0f); start() }
+                setOnErrorListener { _, _, _ -> failed = true; true }
+                setVideoURI(Uri.parse(url))
+            }
+        }, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+    }
+}
+
+@Composable
+fun Expandable(title: String, short: String, content: @Composable () -> Unit) {
+    var open by remember(title) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().border(1.dp, Red)) {
+        Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(14.dp)) {
+            Label((if (open) "▼ " else "▶ ") + title, 18, Gold, true)
+            Label(short, 14)
+        }
+        AnimatedVisibility(open) {
+            Column(Modifier.padding(14.dp), Arrangement.spacedBy(10.dp)) { content() }
+        }
+    }
+}
+
+data class Combo(val name: String, val short: String, val keys: String, val steps: String)
+
+val COMBOS = mapOf(
+    "lion" to Combo("Двойной контроль и добивание", "Убить одиночную цель",
+        "Blink Dagger → W → Q → R",
+        "1. Прыгните на цель с Blink Dagger.\n2. W (Hex) превращает врага в животное.\n3. Ближе к концу Hex нажмите Q (Earth Spike), чтобы продлить контроль.\n4. R (Finger of Death) наносит основной урон.\nЛучше всего против хрупких героев без магической защиты."),
+    "lina" to Combo("Гарантированный стан из вихря", "Поймать подвижную цель",
+        "Eul's Scepter → W → Q → R",
+        "1. Поднимите цель с Eul's Scepter of Divinity.\n2. Незадолго до приземления (примерно за секунду) нажмите W (Light Strike Array) под неё.\n3. Пока цель оглушена, Q (Dragon Slave).\n4. R (Laguna Blade) для добивания.\nХороша против героев, уклоняющихся от стана."),
+    "shadow_shaman" to Combo("Ловушка из вардов", "Убить цель или защитника башни",
+        "W → R → E",
+        "1. W (Hex) останавливает цель.\n2. R (Mass Serpent Ward): поставьте варды вокруг неё.\n3. E (Shackles) удерживает цель, пока варды бьют.\nВарды ставятся до E, потому что другое заклинание прервёт поддерживаемые оковы. Опасайтесь врагов, способных сбить вас."),
+    "skywrath_mage" to Combo("Взрывной магический урон", "Убить обездвиженную цель",
+        "Rod of Atos → E → R → W → Q",
+        "1. Rod of Atos приковывает цель.\n2. E (Ancient Seal) накладывает немоту и усиливает магический урон.\n3. R (Mystic Flare) по прикованной цели.\n4. W (Concussive Shot): проверьте, что ближайший к вам враг именно эта цель.\n5. Q (Arcane Bolt) для добивания.\nСлабее против Black King Bar."),
+    "tidehunter" to Combo("Массовый контроль", "Начать командный бой",
+        "Blink Dagger → R → E → Q",
+        "1. Прыгните в группу врагов.\n2. R (Ravage) оглушает всех вокруг.\n3. E (Anchor Smash) наносит урон и ослабляет атаки.\n4. Q (Gush) по приоритетной цели."),
+    "magnataur" to Combo("Сбор и перенос врагов", "Подтащить врагов к команде",
+        "Blink Dagger → R → E",
+        "1. Прыгните к группе врагов.\n2. R (Reverse Polarity) стягивает и оглушает.\n3. E (Skewer) в сторону союзников переносит врагов к ним."),
+    "earthshaker" to Combo("Урон по толпе", "Наказать врагов, стоящих вместе",
+        "Blink Dagger → R → W → удар → Q",
+        "1. Прыгните в скопление героев и крипов.\n2. R (Echo Slam) тем сильнее, чем больше целей.\n3. W (Enchant Totem) и удар по врагу.\n4. Q (Fissure), когда предыдущий стан заканчивается."),
+    "enigma" to Combo("Чёрная дыра", "Поймать несколько героев",
+        "Black King Bar → Blink Dagger → R",
+        "1. Включите Black King Bar.\n2. Прыгните в центр группы.\n3. R (Black Hole) и не отдавайте новых приказов, пока идёт заклинание.\nНе все способности можно отразить Black King Bar: следите за контролем врагов."),
+    "tiny" to Combo("Двойной урон лавины", "Быстро убить цель",
+        "Blink Dagger → Q → W",
+        "1. Прыгните к цели.\n2. Q (Avalanche) оглушает.\n3. Сразу W (Toss): подброшенная в лавине цель получает от неё повышенный урон."),
+    "crystal_maiden" to Combo("Позиционный ультимейт", "Урон по группе в драке",
+        "Black King Bar → W → Q → R",
+        "1. Black King Bar защищает от части помех.\n2. W (Frostbite) приковывает ближнюю угрозу.\n3. Q (Crystal Nova) замедляет группу.\n4. R (Freezing Field) из безопасной точки."),
+    "witch_doctor" to Combo("Проклятие и варды", "Убить оглушённую цель",
+        "Q → E → R",
+        "1. Q (Paralyzing Cask) оглушает.\n2. E (Maledict) накладывает проклятие.\n3. R (Death Ward) с расстояния, не прерывая заклинание."),
+    "legion_commander" to Combo("Инициация дуэли", "Выиграть дуэль",
+        "W → Blade Mail → Blink Dagger → R",
+        "1. W (Press the Attack) на себя.\n2. Включите Blade Mail.\n3. Прыгните Blink Dagger к цели.\n4. R (Duel). Выбирайте одинокого врага, которого не спасут союзники."))
+
+@Composable
+fun Combos(hero: String) {
+    Label("КОМБИНАЦИИ", 28, bold = true)
+    val x = COMBOS[hero]
+    if (x == null) Label("Проверенной комбинации для этого героя пока нет.", 14)
+    else Expandable(x.name, x.short) {
+        Label(x.keys, 18, Red, true)
+        Label(x.steps)
+        Label("Клавиши указаны для стандартной раскладки.", 12)
+    }
+}
+
+@Composable
+fun Builds(id: Int) {
+    val c = LocalContext.current
+    var retry by remember { mutableStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    val data by produceState<List<Pair<String, List<Pair<String, String>>>>>(emptyList(), id, retry) {
+        loading = true
+        val pop = load(c, "build_$id.json", "https://api.opendota.com/api/heroes/$id/itemPopularity")
+        val items = load(c, "items_ru.json", API + "itemlist?language=russian")
+            ?.optJSONObject("result")?.optJSONObject("data")?.optJSONArray("itemabilities")
+            .objects().associateBy { it.optInt("id") }
+        value = if (pop == null || items.isEmpty()) emptyList() else listOf(
+            "start_game_items" to "Стартовые", "early_game_items" to "Ранние",
+            "mid_game_items" to "Средние", "late_game_items" to "Поздние").mapNotNull { (k, title) ->
+            val o = pop.optJSONObject(k) ?: return@mapNotNull null
+            val list = o.keys().asSequence().toList().sortedByDescending { o.optInt(it) }
+                .mapNotNull { n ->
+                    items[n.toIntOrNull()]?.let {
+                        it.optString("name").removePrefix("item_") to it.optString("name_loc")
+                    }
+                }.take(6)
+            if (list.isEmpty()) null else title to list
+        }
+        loading = false
+    }
+    Label("ПРЕДМЕТЫ", 28, bold = true)
+    Label("Популярные покупки по данным OpenDota. Это статистика, а не готовый порядок покупки и не сборки для Turbo.", 13)
+    if (loading) Label("Загрузка…")
+    else if (data.isEmpty()) Chip("Нет данных. Повторить", false) { retry++ }
+    data.forEach { (title, list) ->
+        Expandable(title, "Самые частые предметы") {
+            list.forEach { (key, name) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AsyncImage(CDN + "items/" + key + ".png", name, Modifier.size(56.dp, 41.dp))
+                    Label(name)
+                }
+            }
+        }
+    }
+}
+
+fun talentText(talent: JSONObject, abilities: List<JSONObject>): String? {
+    var missing = false
+    val text = talent.optString("name_loc").replace(Regex("\\{s:(\\w+)\\}")) { m ->
+        val field = m.groupValues[1]
+        val own = talent.optJSONArray("special_values").objects()
+            .firstOrNull { it.optString("name") == field }?.optJSONArray("values_float")?.optDouble(0)
+        val linked = abilities.flatMap { it.optJSONArray("special_values").objects() }
+            .filter { "bonus_" + it.optString("name") == field }
+            .flatMap { it.optJSONArray("bonuses").objects() }
+            .firstOrNull { it.optString("name") == talent.optString("name") }?.optDouble("value")
+        val v = own ?: linked
+        if (v == null || v.isNaN()) { missing = true; "" } else v.toString().removeSuffix(".0")
+    }
+    return if (missing || text.isBlank()) null else text.replace(Regex("<[^>]+>"), "")
+}
+
+@Composable
+fun Leveling(d: JSONObject) {
+    val abilities = d.optJSONArray("abilities").objects()
+    val talents = d.optJSONArray("talents").objects()
+    Label("ПРОКАЧКА И ТАЛАНТЫ", 28, bold = true)
+    Expandable("Правила прокачки", "Общие правила, не порядок для конкретного героя") {
+        Label("У большинства героев ультимейт доступен на 6, 12 и 18 уровнях. Таланты выбираются на 10, 15, 20 и 25 уровнях.")
+    }
+    talents.chunked(2).take(4).forEachIndexed { i, pair ->
+        val level = listOf(10, 15, 20, 25)[i]
+        Expandable("Таланты $level уровня", "Два варианта на выбор") {
+            pair.forEach { Label("• " + (talentText(it, abilities) ?: "Не удалось прочитать значение, проверьте в игре")) }
+        }
+    }
+}
+
+@Composable
+fun Situational() {
+    val c = LocalContext.current
+    val names by produceState(emptyMap<String, String>()) {
+        value = load(c, "items_ru.json", API + "itemlist?language=russian")
+            ?.optJSONObject("result")?.optJSONObject("data")?.optJSONArray("itemabilities")
+            .objects().associate { it.optString("name").removePrefix("item_") to it.optString("name_loc") }
+    }
+    Label("СИТУАЦИОННЫЕ ПРЕДМЕТЫ", 24, bold = true)
+    Label("Общие советы под состав врага, не подобраны под конкретного героя.", 13)
+    listOf(
+        "Против контроля" to listOf("black_king_bar" to "Много магии и оглушений.", "sphere" to "Опасное направленное заклинание.", "force_staff" to "Выйти из ловушки или спасти союзника."),
+        "Против магического урона" to listOf("glimmer_cape" to "Прикрыть себя или союзника.", "pipe" to "Урон по всей команде."),
+        "Против физического урона" to listOf("ghost" to "Временно не получать удары. Магия при этом опаснее.", "heavens_halberd" to "Обезоружить вражеского керри."),
+        "Против лечения" to listOf("spirit_vessel" to "Враг сильно восстанавливает здоровье."),
+        "Против уклонения и невидимости" to listOf("monkey_king_bar" to "Атаки часто промахиваются.", "dust" to "Раскрыть невидимого героя.", "ward_sentry" to "Видеть невидимых и вражеские варды.")
+    ).forEach { (title, items) ->
+        Expandable(title, "Когда и что покупать") {
+            items.forEach { (key, why) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AsyncImage(CDN + "items/" + key + ".png", names[key], Modifier.size(56.dp, 41.dp))
+                    Column(Modifier.weight(1f)) {
+                        Label(names[key] ?: key.replace('_', ' '), 16, Gold, true)
+                        Label(why, 14)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Tips(abilities: List<JSONObject>) {
+    Label("СОВЕТЫ", 28, bold = true)
+    abilities.forEach { a ->
+        val notes = a.optJSONArray("notes_loc")
+        if (notes != null && notes.length() > 0) Expandable(a.optString("name_loc"), "Особенности механики") {
+            for (i in 0 until notes.length()) Label(notes.getString(i).replace(Regex("<[^>]+>"), ""))
+        }
+    }
+}
+
+@Composable
+fun ProOrder(id: Int, d: JSONObject) {
+    val c = LocalContext.current
+    var retry by remember { mutableStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    val result by produceState<Pair<Long, List<Int>>?>(null, id, retry) {
+        loading = true
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val api = "https://api.opendota.com/api/"
+                val cache = File(c.filesDir, "order_$id.txt")
+                runCatching {
+                    val matches = JSONArray(fetchText(api + "heroes/$id/matches")).objects()
+                    val found = matches.take(3).firstNotNullOf { m ->
+                        val match = m.getLong("match_id")
+                        val player = JSONObject(fetchText(api + "matches/" + match))
+                            .getJSONArray("players").objects().first { it.optInt("hero_id") == id }
+                        player.optJSONArray("ability_upgrades_arr")?.let { a ->
+                            match.toString() + "," + (0 until a.length()).joinToString(",") { a.getInt(it).toString() }
+                        }
+                    }
+                    cache.writeText(found)
+                }
+                val parts = cache.readText().split(",")
+                parts[0].toLong() to parts.drop(1).map { it.toInt() }
+            }.getOrNull()
+        }
+        loading = false
+    }
+    val r = result
+    if (loading) Label("Загрузка матча…")
+    else if (r == null) Chip("Нет данных. Повторить", false) { retry++ }
+    else {
+        val abilities = d.optJSONArray("abilities").objects()
+        val talents = d.optJSONArray("talents").objects()
+        Label("Матч " + r.first + ". Это один пример, а не лучший порядок для любой игры. Номер означает очередь улучшения и может не совпадать с уровнем героя.", 13)
+        r.second.forEachIndexed { i, upgrade ->
+            val a = abilities.firstOrNull { it.optInt("id") == upgrade }
+            val t = talents.firstOrNull { it.optInt("id") == upgrade }
+            val name = a?.optString("name_loc")
+                ?: t?.let { "Талант: " + (talentText(it, abilities) ?: "значение не прочитано") }
+                ?: "Неизвестное улучшение"
+            Label("" + (i + 1) + ". " + name, 15)
+        }
+    }
+}
+
+fun fetchText(url: String): String {
+    val con = URL(url).openConnection().apply { connectTimeout = 8000; readTimeout = 15000 }
+    return con.getInputStream().bufferedReader().use { it.readText() }
 }
