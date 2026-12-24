@@ -123,6 +123,28 @@ fun HeroArt(h: Hero, m: Modifier) {
         onError = { failed = true })
 }
 
+
+@Composable
+fun HeroCard(h: Hero, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).background(Color(0xFF202B34))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.70f)) {
+            HeroArt(h, Modifier.fillMaxSize())
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC0B1118)))))
+            Label(ATTRS.getOrElse(h.attr) { "ГЕРОЙ" }.uppercase(), 9, Gold, true,
+                Modifier.align(Alignment.BottomStart).padding(start = 9.dp, bottom = 9.dp))
+        }
+        Column(Modifier.fillMaxWidth().background(Cream).padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Label(h.name.uppercase(), 19, Bg, true)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Label("СЛОЖНОСТЬ  " + h.level + "/3", 9, Color(0xFF5C6268), true)
+                Label("ОТКРЫТЬ  ↗", 9, Red, true)
+            }
+        }
+    }
+}
+
 @Composable
 fun Root() {
     val c = LocalContext.current
@@ -200,11 +222,18 @@ fun Root() {
                 ) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Label("ГЕРОИ", 48, bold = true); Chip("☰", false) { menu = true } }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                                    Label("DOTA 2  /  COMPENDIUM", 11, Gold, true)
+                                    Label("ГЕРОИ", 46, Cream, true)
+                                }
+                                Chip("☰  МЕНЮ", false) { menu = true }
+                            }
+                            Box(Modifier.fillMaxWidth().height(2.dp).background(Brush.horizontalGradient(listOf(Red, Gold, Bg))))
                             BasicTextField(query, { query = it }, singleLine = true,
-                                textStyle = TextStyle(Cream, 18.sp), cursorBrush = SolidColor(Red),
-                                modifier = Modifier.fillMaxWidth().border(1.dp, Cream).padding(12.dp))
-                            Label("Поиск по имени на русском или английском", 12)
+                                textStyle = TextStyle(Cream, 17.sp), cursorBrush = SolidColor(Red),
+                                modifier = Modifier.fillMaxWidth().background(Color(0xFF1A2732)).border(1.dp, Color(0xFF46515A)).padding(14.dp))
+                            Label("НАЙТИ ГЕРОЯ  ·  РУССКОЕ ИЛИ АНГЛИЙСКОЕ НАЗВАНИЕ", 10, Gold, true)
                             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                                 (listOf("Все") + ATTRS + "Новичкам" + "Избранные").forEachIndexed { i, t ->
                                     Chip(t, filter == i - 1) { filter = i - 1 }
@@ -215,15 +244,7 @@ fun Root() {
                             Chip(if (byLevel) "Сортировка: по сложности" else "Сортировка: по имени", false) { byLevel = !byLevel }
                         }
                     }
-                    items(shown, key = { it.id }) { x ->
-                        Column(Modifier.clickable { open = x }.background(Cream)) {
-                            HeroArt(x, Modifier.fillMaxWidth().aspectRatio(0.64f))
-                            Column(Modifier.padding(10.dp).heightIn(min = 64.dp)) {
-                                Label(x.name.uppercase(), 20, Bg, true)
-                                Label(ATTRS.getOrElse(x.attr) { "Неизвестный атрибут" } + ", сложность " + x.level + "/3", 12, Bg)
-                            }
-                        }
-                    }
+                    items(shown, key = { it.id }) { x -> HeroCard(x) { open = x } }
                 }
             }
         }
@@ -277,15 +298,20 @@ fun Page(h: Hero, liked: Boolean, like: () -> Unit) {
         Arrangement.spacedBy(16.dp)) {
         AsyncImage(CDN + "heroes/" + h.key + ".png", h.name,
             Modifier.fillMaxWidth().aspectRatio(1.6f), contentScale = ContentScale.Crop)
-        Label(h.name.uppercase(), 40, bold = true)
-        Chip(if (liked) "В избранном" else "В избранное", liked, like)
+        Column(Modifier.fillMaxWidth().background(Color(0xFF202B34)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Label("ГЕРОЙ  /  ДОСЬЕ", 10, Gold, true)
+            Label(h.name.uppercase(), 34, Cream, true)
+            Label(ATTRS.getOrElse(h.attr) { "УНИВЕРСАЛ" }.uppercase() + "  ·  СЛОЖНОСТЬ " + h.level + "/3", 11, Gold, true)
+        }
+        Chip(if (liked) "★  В ИЗБРАННОМ" else "☆  ДОБАВИТЬ В ИЗБРАННОЕ", liked, like)
         val d = data
         if (d == null) {
             if (loading) Label("Загрузка…") else Chip("Нет данных. Повторить", false) { retry++ }
         } else {
             Label(d.optString("bio_loc").replace(Regex("<[^>]+>"), ""))
             Box(Modifier.fillMaxWidth().height(1.dp).background(Red))
-            Label("СПОСОБНОСТИ", 28, bold = true)
+            Label("01  /  СПОСОБНОСТИ", 25, Gold, true)
+            Label("Выбери способность, чтобы посмотреть описание и найти демонстрацию.", 12, Color(0xFFB9C0C5))
             val list = d.optJSONArray("abilities").objects()
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
                 list.forEachIndexed { i, a ->
@@ -308,7 +334,8 @@ fun Page(h: Hero, liked: Boolean, like: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth().height(1.dp).background(Gold))
-            Label("ГАЙД ПО ГЕРОЮ", 28, Gold, true)
+            Label("02  /  ГАЙД ПО ГЕРОЮ", 25, Gold, true)
+            Label("Ссылки открывают актуальные материалы по выбранному герою. Сборки и комбинации не подменяются выдуманными данными.", 12, Color(0xFFB9C0C5))
             Chip("Комбинации способностей", false) { openGuideSearch(c, "Dota 2 " + h.en + " ability combos guide") }
             Chip("Порядок прокачки по уровням", false) { openGuideSearch(c, "Dota 2 " + h.en + " skill build current patch") }
             Chip("Сборка предметов и порядок покупки", false) { openGuideSearch(c, "Dota 2 " + h.en + " item build current patch") }
