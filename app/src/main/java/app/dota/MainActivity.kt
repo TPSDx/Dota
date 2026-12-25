@@ -272,8 +272,12 @@ fun Root() {
                         items(shown, key = { it.id }) { x ->
                             Column(Modifier.clickable { open = x }.background(Cream)) {
                                 HeroArt(x, Modifier.fillMaxWidth().aspectRatio(0.64f))
-                                Box(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 14.dp), Alignment.CenterStart) {
-                                    Label(x.name.uppercase(), 20, Bg, true)
+                                Box(
+                                    Modifier.fillMaxWidth().height(88.dp)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Label(x.name.uppercase(), 27, Bg, true)
                                 }
                             }
                         }
