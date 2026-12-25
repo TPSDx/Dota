@@ -3,6 +3,7 @@ package app.dota
 import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.*
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontFamily
@@ -204,18 +205,44 @@ fun Root() {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Label("ГЕРОИ", 56, bold = true)
+                                var hideHint by remember { mutableStateOf(false) }
                                 Row(
                                     Modifier.fillMaxWidth().border(1.dp, Cream).padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    BasicTextField(
-                                        value = query,
-                                        onValueChange = { query = it },
-                                        singleLine = true,
-                                        textStyle = TextStyle(Cream, 18.sp),
-                                        cursorBrush = SolidColor(Red),
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                        AnimatedVisibility(
+                                            visible = query.isEmpty() && !hideHint,
+                                            enter = fadeIn(),
+                                            exit = fadeOut()
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
+                                                    val line = 2.dp.toPx()
+                                                    drawCircle(Cream, size.width * 0.32f,
+                                                        androidx.compose.ui.geometry.Offset(size.width * 0.4f, size.height * 0.4f),
+                                                        style = androidx.compose.ui.graphics.drawscope.Stroke(line))
+                                                    drawLine(Cream,
+                                                        androidx.compose.ui.geometry.Offset(size.width * 0.63f, size.height * 0.63f),
+                                                        androidx.compose.ui.geometry.Offset(size.width * 0.92f, size.height * 0.92f), line)
+                                                }
+                                                Label("Поиск", 18, m = Modifier.padding(start = 8.dp))
+                                            }
+                                        }
+                                        BasicTextField(
+                                            value = query,
+                                            onValueChange = {
+                                                if (it != query) hideHint = it.isNotEmpty()
+                                                query = it
+                                            },
+                                            singleLine = true,
+                                            textStyle = TextStyle(Cream, 18.sp),
+                                            cursorBrush = SolidColor(Red),
+                                            modifier = Modifier.fillMaxWidth().onFocusChanged {
+                                                hideHint = it.isFocused
+                                            }
+                                        )
+                                    }
                                     AnimatedVisibility(
                                         visible = query.isNotEmpty(),
                                         enter = fadeIn() + scaleIn(initialScale = 0.8f),
@@ -223,7 +250,7 @@ fun Root() {
                                     ) {
                                         Box(
                                             Modifier.padding(start = 8.dp).size(28.dp)
-                                                .clickable { query = "" },
+                                                .clickable { query = ""; hideHint = false },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Label("×", 24, Cream, true)
