@@ -1,4 +1,5 @@
 name: Dota Companion APK
+# Build trigger
 on:
   push:
     branches: [main, master]
