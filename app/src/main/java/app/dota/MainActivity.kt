@@ -211,12 +211,11 @@ fun Root() {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                        AnimatedVisibility(
-                                            visible = query.isEmpty() && !hideHint,
-                                            enter = fadeIn(),
-                                            exit = fadeOut()
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Crossfade(
+                                            targetState = query.isEmpty() && !hideHint,
+                                            label = "search_hint"
+                                        ) { showHint ->
+                                            if (showHint) Row(verticalAlignment = Alignment.CenterVertically) {
                                                 androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
                                                     val line = 2.dp.toPx()
                                                     drawCircle(Cream, size.width * 0.32f,
@@ -243,12 +242,11 @@ fun Root() {
                                             }
                                         )
                                     }
-                                    AnimatedVisibility(
-                                        visible = query.isNotEmpty(),
-                                        enter = fadeIn() + scaleIn(initialScale = 0.8f),
-                                        exit = fadeOut() + scaleOut()
-                                    ) {
-                                        Box(
+                                    Crossfade(
+                                        targetState = query.isNotEmpty(),
+                                        label = "clear_search"
+                                    ) { showClear ->
+                                        if (showClear) Box(
                                             Modifier.padding(start = 8.dp).size(28.dp)
                                                 .clickable { query = ""; hideHint = false },
                                             contentAlignment = Alignment.Center
