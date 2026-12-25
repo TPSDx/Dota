@@ -211,11 +211,12 @@ fun Root() {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                        Crossfade(
-                                            targetState = query.isEmpty() && !hideHint,
-                                            label = "search_hint"
-                                        ) { showHint ->
-                                            if (showHint) Row(verticalAlignment = Alignment.CenterVertically) {
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = query.isEmpty() && !hideHint,
+                                            enter = fadeIn(),
+                                            exit = fadeOut()
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
                                                 androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
                                                     val line = 2.dp.toPx()
                                                     drawCircle(Cream, size.width * 0.32f,
@@ -242,11 +243,12 @@ fun Root() {
                                             }
                                         )
                                     }
-                                    Crossfade(
-                                        targetState = query.isNotEmpty(),
-                                        label = "clear_search"
-                                    ) { showClear ->
-                                        if (showClear) Box(
+                                    AnimatedVisibility(
+                                        visible = query.isNotEmpty(),
+                                        enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                                        exit = fadeOut() + scaleOut()
+                                    ) {
+                                        Box(
                                             Modifier.padding(start = 8.dp).size(28.dp)
                                                 .clickable { query = ""; hideHint = false },
                                             contentAlignment = Alignment.Center
@@ -326,7 +328,10 @@ fun Page(h: Hero, liked: Boolean, like: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         Arrangement.spacedBy(16.dp)) {
         HeroArt(h, Modifier.fillMaxWidth().aspectRatio(0.8f))
-        Label(h.name.uppercase(), 40, bold = true)
+        // Длинные слова уменьшаем, чтобы они не разрывались посередине
+        val nameSize = minOf(64, 560 / h.name.split(" ", "-").maxOf { it.length }.coerceAtLeast(1))
+        Text(h.name.uppercase(), color = Cream, fontSize = nameSize.sp, lineHeight = (nameSize * 1.1f).sp,
+            fontWeight = FontWeight.Black, fontFamily = Condensed)
         Chip(if (liked) "В избранном" else "В избранное", liked, like)
         val d = data
         if (d == null) {
