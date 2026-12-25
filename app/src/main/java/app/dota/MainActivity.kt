@@ -351,62 +351,69 @@ private object HeroVideoCache {
 fun Video(hero: String, ability: String) {
     val url = "https://cdn.cloudflare.steamstatic.com/apps/dota2/videos/dota_react/abilities/$hero/$ability.mp4"
     val context = LocalContext.current
-    key(url) {
-        var failed by remember(url) { mutableStateOf(false) }
-        var buffering by remember(url) { mutableStateOf(true) }
-        if (failed) {
-            Label("Видео не удалось загрузить. Проверьте интернет и откройте героя снова.", 14, Gold)
-        } else {
-            val player = remember(url) {
-                val upstream = DefaultHttpDataSource.Factory()
-                    .setConnectTimeoutMs(15000)
-                    .setReadTimeoutMs(30000)
-                    .setAllowCrossProtocolRedirects(true)
-                val cachedSource = CacheDataSource.Factory()
-                    .setCache(HeroVideoCache.get(context))
-                    .setUpstreamDataSourceFactory(upstream)
-                ExoPlayer.Builder(context)
-                    .setMediaSourceFactory(DefaultMediaSourceFactory(cachedSource))
-                    .build()
+    // Один плеер на страницу героя: при смене способности меняется только ролик
+    val player = remember {
+        val upstream = DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(30000)
+            .setAllowCrossProtocolRedirects(true)
+        val cachedSource = CacheDataSource.Factory()
+            .setCache(HeroVideoCache.get(context))
+            .setUpstreamDataSourceFactory(upstream)
+        // Старт после 0,5 с буфера (по умолчанию 2,5 с), качество ролика то же
+        val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15000, 30000, 500, 1000)
+            .build()
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cachedSource))
+            .setLoadControl(loadControl)
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = 0f
+                playWhenReady = true
+            }
+    }
+    DisposableEffect(player) {
+        onDispose { player.release() }
+    }
+
+    var failed by remember(url) { mutableStateOf(false) }
+    var buffering by remember(url) { mutableStateOf(true) }
+    DisposableEffect(player, url) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                buffering = playbackState == Player.STATE_BUFFERING
             }
 
-            DisposableEffect(player, url) {
-                val listener = object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        buffering = playbackState == Player.STATE_BUFFERING
-                    }
-
-                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        failed = true
-                    }
-                }
-                player.addListener(listener)
-                player.repeatMode = Player.REPEAT_MODE_ONE
-                player.volume = 0f
-                player.setMediaItem(MediaItem.fromUri(url))
-                player.prepare()
-                player.playWhenReady = true
-                onDispose {
-                    player.removeListener(listener)
-                    player.release()
-                }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                failed = true
             }
+        }
+        player.stop()
+        player.addListener(listener)
+        player.setMediaItem(MediaItem.fromUri(url))
+        player.prepare()
+        onDispose { player.removeListener(listener) }
+    }
 
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            useController = false
-                            this.player = player
-                            setShutterBackgroundColor(android.graphics.Color.BLACK)
-                        }
-                    },
-                    update = { it.player = player },
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (buffering) {
-                    androidx.compose.material3.CircularProgressIndicator(color = Red)
-                }
+    if (failed) {
+        Label("Видео пока недоступно. Проверьте интернет и выберите способность ещё раз.", 14, Gold)
+    } else {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        this.player = player
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    }
+                },
+                update = { it.player = player },
+                modifier = Modifier.fillMaxSize()
+            )
+            if (buffering) {
+                androidx.compose.material3.CircularProgressIndicator(color = Red)
             }
         }
     }
